@@ -75,3 +75,7 @@ $env:PORT = 8080; npm start
 ## Credits
 
 Player names, teams, rounds and chat are read with [demoparser2](https://github.com/LaihoE/demoparser).
+
+## Licence
+
+[MIT](LICENSE)

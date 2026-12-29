@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "description": "Pull each player's voice comms out of a CS2 FACEIT demo",
+  "license": "MIT",
   "type": "module",
   "scripts": { "start": "node server.js" },
   "engines": { "node": ">=22.15" },
