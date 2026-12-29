@@ -1,0 +1,435 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CS2 Demo Voice Extractor</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #16181b; --panel: #1f2226; --line: #33383e; --text: #e6e8ea; --dim: #9aa2ab; --accent: #ff6a26;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .layout { display: grid; grid-template-columns: 270px minmax(0, 1fr); min-height: 100vh; }
+  aside { border-right: 1px solid var(--line); padding: 20px 16px; }
+  main { padding: 20px 28px 60px; max-width: 1000px; }
+  h1 { font-size: 18px; margin: 0 0 16px; }
+  h2 { font-size: 22px; margin: 0; }
+  h3 { font-size: 15px; margin: 28px 0 0; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+  h4 { font-size: 13px; color: var(--dim); font-weight: 600; margin: 24px 0 8px; }
+  .dim { color: var(--dim); }
+  .small { font-size: 13px; }
+  button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  button:hover { border-color: var(--dim); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  #drop { display: block; width: 100%; padding: 22px 12px; border: 2px dashed var(--line); border-radius: 8px; text-align: center; }
+  #drop.over { border-color: var(--accent); }
+  #status { margin-top: 10px; overflow-wrap: anywhere; }
+  #status.error { color: #ff8f8f; }
+  progress { width: 100%; height: 6px; accent-color: var(--accent); }
+
+  .demo { display: block; width: 100%; text-align: left; border-color: transparent; padding: 8px 10px; margin-bottom: 2px; }
+  .demo[aria-current="true"] { background: var(--panel); border-color: var(--line); }
+  .demo span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  .title { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
+  .name { overflow-wrap: anywhere; }
+  .player { border-bottom: 1px solid var(--line); padding: 10px 0; }
+  .row { display: grid; grid-template-columns: minmax(110px, 1fr) 100px minmax(180px, 300px) 232px; gap: 14px; align-items: center; }
+  .row strong { overflow-wrap: anywhere; }
+  .row audio { width: 100%; height: 34px; }
+  .actions { display: flex; gap: 6px; justify-content: flex-end; }
+  .actions a { color: inherit; text-decoration: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; }
+  .actions a:hover { border-color: var(--dim); }
+
+  .clips { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px 10px; padding: 14px 0 6px; font-size: 13px; }
+  .clips > div { display: flex; flex-wrap: wrap; gap: 5px; }
+  .clips > span { padding-top: 3px; }
+  .clip { padding: 2px 8px; font-variant-numeric: tabular-nums; }
+  .chat { display: grid; grid-template-columns: 74px 52px minmax(0, 1fr); gap: 5px 10px; padding: 14px 0 6px; font-size: 14px; }
+  .chat .dim { font-size: 13px; line-height: 20px; font-variant-numeric: tabular-nums; }
+  .chat p { margin: 0; overflow-wrap: anywhere; }
+  .team2 { color: #e5b567; }
+  .team3 { color: #7fb2ec; }
+  .details { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 3px 10px; margin: 14px 0 0; }
+  .details dd { margin: 0; overflow-wrap: anywhere; }
+  .details a { color: var(--accent); }
+  .tabs { display: flex; gap: 6px; margin-top: 20px; }
+  .tabs [aria-pressed="true"] { background: var(--panel); border-color: var(--dim); }
+  .bar { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 20px; }
+  .clip.on { background: var(--accent); border-color: var(--accent); color: #16181b; }
+
+  @media (max-width: 960px) {
+    .layout { grid-template-columns: minmax(0, 1fr); }
+    aside { border-right: 0; border-bottom: 1px solid var(--line); }
+    main { padding: 20px 16px 40px; }
+    .row { grid-template-columns: minmax(0, 1fr) auto; }
+    .row audio { grid-column: 1 / -1; grid-row: 2; }
+    .actions { grid-column: 1 / -1; justify-content: flex-start; }
+  }
+</style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <h1>CS2 Demo Voice Extractor</h1>
+    <button id="drop" type="button">Drop a FACEIT demo here<br><span class="dim small">or click to pick a .dem, .dem.gz or .dem.zst</span></button>
+    <input id="file" type="file" accept=".dem,.gz,.zst" multiple hidden>
+    <div id="status" class="small" role="status"></div>
+    <h4>History</h4>
+    <nav id="history"></nav>
+  </aside>
+  <main id="main"></main>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// el("div", { className: "x" }, child, "text"): text is always inserted as text, never HTML.
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+const clock = (s) => {
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = String(s % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+};
+const mapName = (map) => (map ?? "Unknown map").replace(/^(de|cs)_/, "").replace(/^./, (c) => c.toUpperCase());
+const score = (demo) => {
+  const teams = Object.values(demo.teams);
+  return teams.length === 2 ? `${Math.max(teams[0].score, teams[1].score)}-${Math.min(teams[0].score, teams[1].score)}` : "";
+};
+
+const teamName = (team) => team.name.replace(/^team_/, "");
+// Winner first, to line up with the score.
+const versus = (demo) => Object.values(demo.teams).sort((a, b) => b.score - a.score).map(teamName).join(" vs ");
+const dateText = (iso) => new Date(iso).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+const matchId = (demo) => /1-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/i.exec(demo.name)?.[0];
+
+async function api(path, options) {
+  const res = await fetch(path, options);
+  const body = await res.json();
+  if (!res.ok) throw new Error(body.error);
+  return body;
+}
+
+function setStatus(text, error = false) {
+  $("status").className = error ? "small error" : "small";
+  $("status").replaceChildren(text);
+}
+
+// ---------- history ----------
+
+let current = null;
+
+async function loadHistory() {
+  const demos = await api("/api/demos");
+  $("history").replaceChildren(...demos.map((d) => {
+    const button = el("button", { className: "demo", type: "button", title: d.name, onclick: () => open(d.id) },
+      el("span", {}, `${mapName(d.map)} ${score(d)}`),
+      el("span", { className: "small" }, versus(d)),
+      el("span", { className: "dim small" }, d.fileDate ? `File date ${dateText(d.fileDate)}` : `Added ${dateText(d.uploadedAt)}`));
+    button.dataset.id = d.id;
+    return button;
+  }));
+  if (!demos.length) $("history").append(el("p", { className: "dim small" }, "Demos you upload will show up here."));
+  markCurrent();
+  return demos;
+}
+
+function markCurrent() {
+  for (const b of $("history").querySelectorAll(".demo")) b.setAttribute("aria-current", b.dataset.id === current);
+}
+
+function showEmpty() {
+  current = null;
+  stopClip();
+  history.replaceState(null, "", location.pathname);
+  $("main").replaceChildren(el("p", { className: "dim" }, "Upload a demo to hear each player's voice comms and read the match chat."));
+}
+
+async function open(id) {
+  try { render(await api(`/api/demos/${id}`)); }
+  catch (e) { showEmpty(); setStatus(e.message, true); }
+}
+
+async function remove(demo) {
+  if (!confirm(`Delete ${mapName(demo.map)} (${demo.name}) and its saved audio and chat?`)) return;
+  try {
+    // Drop the players first: Windows won't delete files that are still being streamed.
+    showEmpty();
+    await api(`/api/demos/${demo.id}`, { method: "DELETE" });
+  } catch (e) { setStatus(e.message, true); }
+  const [next] = await loadHistory();
+  if (next) open(next.id);
+}
+
+// ---------- one demo ----------
+
+let playing = null; // { audio, end, button }
+
+function stopClip() {
+  playing?.button.classList.remove("on");
+  playing = null;
+}
+
+function playClip(audio, clip, button) {
+  const again = playing?.button === button && !audio.paused;
+  stopClip();
+  if (again) return audio.pause();
+  playing = { audio, end: clip.start + clip.length, button };
+  button.classList.add("on");
+  audio.currentTime = clip.start;
+  audio.play();
+}
+
+function clipList(player, audio) {
+  const rounds = Map.groupBy(player.clips, (c) => c.round);
+  return el("div", { className: "clips" }, ...[...rounds].flatMap(([round, clips]) => [
+    el("span", { className: "dim" }, roundName(round)),
+    el("div", {}, ...clips.map((clip) => {
+      const button = el("button", { className: "clip", type: "button", title: `Demo tick ${clip.tick}` }, `${clip.length.toFixed(1)}s`);
+      button.onclick = () => playClip(audio, clip, button);
+      return button;
+    })),
+  ]));
+}
+
+// A button that opens and closes a panel underneath the player's row.
+function toggleButton(label, node, build, onclose) {
+  const button = el("button", { type: "button" }, label);
+  let panel = null;
+  button.setAttribute("aria-expanded", "false");
+  button.onclick = () => {
+    if (panel) { onclose?.(); panel.remove(); panel = null; }
+    else node.append(panel = build());
+    button.setAttribute("aria-expanded", String(!!panel));
+  };
+  return button;
+}
+
+function voicePlayer(src) {
+  const audio = el("audio", { controls: true, preload: "metadata", src });
+  audio.setAttribute("controlslist", "nodownload noplaybackrate");
+  audio.onplay = () => {
+    for (const other of document.querySelectorAll("audio")) if (other !== audio) other.pause();
+    if (playing && playing.audio !== audio) stopClip();
+  };
+  audio.ontimeupdate = () => {
+    if (playing?.audio === audio && audio.currentTime >= playing.end) { audio.pause(); stopClip(); }
+  };
+  audio.onended = stopClip;
+  return audio;
+}
+
+function playerRow(demo, player) {
+  const node = el("div", { className: "player" });
+  const row = el("div", { className: "row" }, el("strong", {}, player.name));
+  const actions = el("div", { className: "actions" });
+  if (player.clips.length) {
+    const src = `/audio/${demo.id}/${player.steamid}.ogg`;
+    const audio = voicePlayer(src);
+    row.append(
+      el("span", { className: "small" }, `${player.talkTime < 10 ? player.talkTime.toFixed(1) + "s" : clock(player.talkTime)} talking`, el("br"),
+        el("span", { className: "dim" }, `${player.clips.length} clip${player.clips.length === 1 ? "" : "s"}`)),
+      audio);
+    actions.append(
+      toggleButton("Clips", node, () => clipList(player, audio), () => {
+        if (playing?.audio === audio) { audio.pause(); stopClip(); }
+      }),
+      el("a", { href: `${src}?download`, download: "" }, "Download"));
+  } else {
+    row.append(el("span", { className: "dim small" }, "No voice"), el("span"));
+  }
+  const messages = (demo.chat ?? []).filter((m) => m.steamid === player.steamid);
+  if (messages.length) {
+    actions.prepend(toggleButton(`Chat ${messages.length}`, node, () => el("div", {},
+      chatLog(demo, messages, false),
+      saveChatButton(demo, messages, `${player.name} - ${demo.map} chat`))));
+  }
+  row.append(actions);
+  node.append(row);
+  return node;
+}
+
+// ---------- chat ----------
+
+const roundName = (round) => round ? `Round ${round}` : "Pre-match";
+
+function chatLog(demo, messages, withNames) {
+  const teamOf = new Map(demo.players.map((p) => [p.steamid, p.team]));
+  let last = null;
+  return el("div", { className: "chat" }, ...messages.flatMap((m) => {
+    const label = m.round === last ? "" : roundName(m.round);
+    last = m.round;
+    const name = withNames ? [el("strong", { className: `team${teamOf.get(m.steamid)}` }, m.name), " "] : [];
+    return [
+      el("span", { className: "dim" }, label),
+      el("span", { className: "dim", title: `Demo tick ${m.tick}` }, clock(m.tick / demo.tickRate)),
+      el("p", {}, ...name, m.text),
+    ];
+  }));
+}
+
+function saveChatButton(demo, messages, fileName) {
+  return el("button", { type: "button", className: "small", onclick: () => {
+    const text = messages.map((m) => `[${roundName(m.round)}, ${clock(m.tick / demo.tickRate)}] ${m.name}: ${m.text}`).join("\r\n");
+    const url = URL.createObjectURL(new Blob([text + "\r\n"], { type: "text/plain" }));
+    el("a", { href: url, download: `${fileName.replace(/[<>:"/\\|?*]/g, "_")}.txt` }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } }, "Save as .txt");
+}
+
+function chatView(demo) {
+  if (!demo.chat) return [el("p", {}, "This demo was added before chat logs existed. Upload it again to get its chat.")];
+  if (!demo.chat.length) return [el("p", {}, "Nobody typed in all-chat in this match.")];
+  return [
+    el("div", { className: "bar" },
+      el("span", { className: "dim small" }, "All-chat only. Demos don't record team chat."),
+      saveChatButton(demo, demo.chat, `${demo.map} ${score(demo)} chat`)),
+    chatLog(demo, demo.chat, true)];
+}
+
+function voiceView(demo) {
+  const sections = [];
+  if (demo.truncated) sections.push(el("p", { className: "dim" }, "This demo file is cut short, so some voice and chat may be missing."));
+  if (!demo.players.some((p) => p.clips.length)) sections.push(el("p", {}, "This demo has no voice data in it. Only FACEIT demos do, Premier doesn't store voice chat."));
+  for (const team of [2, 3, 0]) {
+    const players = demo.players.filter((p) => (demo.teams[p.team] ? p.team : 0) === team);
+    if (!players.length) continue;
+    const info = demo.teams[team];
+    sections.push(el("h3", {}, info ? `${info.name} (${info.score})` : "Other"), ...players.map((p) => playerRow(demo, p)));
+  }
+  return sections;
+}
+
+// ---------- page ----------
+
+function details(demo) {
+  const id = matchId(demo);
+  const rounds = Object.values(demo.teams).reduce((sum, t) => sum + t.score, 0);
+  const rows = [
+    ["File date", demo.fileDate
+      ? `${dateText(demo.fileDate)} (usually when you downloaded it, demos don't store when they were played)`
+      : "Unknown, upload this demo again to fill it in"],
+    ["Rounds", rounds],
+    ["Length", clock(demo.duration)],
+    ["Added here", dateText(demo.uploadedAt)],
+    ["File", demo.name],
+  ];
+  if (id) {
+    rows.splice(1, 0, ["FACEIT", el("a", { href: `https://www.faceit.com/en/cs2/room/${id}`, target: "_blank", rel: "noreferrer" },
+      "Open match room for the exact time")]);
+  }
+  return el("dl", { className: "details small" }, ...rows.flatMap(([k, v]) => [el("dt", { className: "dim" }, k), el("dd", {}, v instanceof Node ? v : String(v))]));
+}
+
+let view = "players"; // stays put when switching between demos
+
+function render(demo) {
+  current = demo.id;
+  history.replaceState(null, "", `#${demo.id}`);
+  const body = el("div");
+  const tabs = [["players", "Players"], ["chat", `Match chat${demo.chat ? ` ${demo.chat.length}` : ""}`]].map(([key, label]) => {
+    const tab = el("button", { type: "button", onclick: () => show(key) }, label);
+    tab.dataset.view = key;
+    return tab;
+  });
+  function show(key) {
+    view = key;
+    stopClip();
+    for (const tab of tabs) tab.setAttribute("aria-pressed", String(tab.dataset.view === key));
+    body.replaceChildren(...(key === "chat" ? chatView(demo) : voiceView(demo)));
+  }
+  show(view);
+  $("main").replaceChildren(
+    el("div", { className: "title" },
+      el("div", {}, el("h2", {}, `${mapName(demo.map)} ${score(demo)}`),
+        el("div", { className: "name" }, versus(demo))),
+      el("button", { type: "button", onclick: () => remove(demo) }, "Delete")),
+    details(demo), el("div", { className: "tabs" }, ...tabs), body);
+  markCurrent();
+}
+
+// ---------- upload ----------
+
+function send(file, label) {
+  return new Promise((resolve, reject) => {
+    const bar = el("progress", { max: 1, value: 0 });
+    setStatus("");
+    const text = el("div", {}, `Uploading ${label}`);
+    $("status").replaceChildren(text, bar);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", `/api/demos?name=${encodeURIComponent(file.name)}&modified=${file.lastModified}`);
+    xhr.responseType = "json";
+    xhr.upload.onprogress = (e) => { bar.value = e.loaded / e.total; };
+    xhr.upload.onload = () => { text.textContent = `Extracting voice from ${label}`; bar.removeAttribute("value"); };
+    xhr.onload = () => xhr.status === 200 ? resolve(xhr.response) : reject(new Error(xhr.response?.error ?? "Upload failed."));
+    xhr.onerror = () => reject(new Error("Upload failed. Is the server still running?"));
+    xhr.send(file);
+  });
+}
+
+let busy = false;
+async function uploadAll(files) {
+  if (busy) return;
+  if (!files.length) return setStatus("No demo files found in that drop.", true);
+  busy = true;
+  const errors = [];
+  for (const [i, file] of files.entries()) {
+    try {
+      const demo = await send(file, files.length > 1 ? `${i + 1} of ${files.length}: ${file.name}` : file.name);
+      await loadHistory();
+      render(demo);
+    } catch (e) { errors.push(`${file.name}: ${e.message}`); }
+  }
+  setStatus(errors.join("\n"), errors.length > 0);
+  busy = false;
+}
+
+// Windows' "Extract all" makes a folder that is itself called something.dem, so look inside dropped folders.
+async function filesFrom(entry) {
+  if (entry.isFile) return [await new Promise((ok, fail) => entry.file(ok, fail))];
+  const reader = entry.createReader(), found = [];
+  for (;;) {
+    const batch = await new Promise((ok, fail) => reader.readEntries(ok, fail));
+    if (!batch.length) return found;
+    for (const child of batch) {
+      if (child.isFile && /\.dem(\.gz|\.zst)?$/i.test(child.name)) found.push(...await filesFrom(child));
+    }
+  }
+}
+
+$("drop").onclick = () => $("file").click();
+$("file").onchange = async () => { await uploadAll([...$("file").files]); $("file").value = ""; };
+let depth = 0;
+addEventListener("dragenter", () => { depth++; $("drop").classList.add("over"); });
+addEventListener("dragleave", () => { if (--depth === 0) $("drop").classList.remove("over"); });
+addEventListener("dragover", (e) => e.preventDefault());
+addEventListener("drop", async (e) => {
+  e.preventDefault();
+  depth = 0;
+  $("drop").classList.remove("over");
+  const entries = [...e.dataTransfer.items].map((i) => i.webkitGetAsEntry()).filter(Boolean);
+  uploadAll((await Promise.all(entries.map(filesFrom))).flat());
+});
+
+showEmptyThenLoad();
+async function showEmptyThenLoad() {
+  const wanted = location.hash.slice(1);
+  showEmpty();
+  try {
+    const demos = await loadHistory();
+    const first = demos.find((d) => d.id === wanted) ?? demos[0];
+    if (first) open(first.id);
+  } catch (e) { setStatus(e.message, true); }
+}
+</script>
+</body>
+</html>
